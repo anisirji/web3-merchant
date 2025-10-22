@@ -1,0 +1,900 @@
+openapi: 3.0.3
+info:
+  title: Web3 Token Merchant API
+  description: |
+    Web3 Token Merchant API for buying crypto tokens via AP2 (Approval Protocol 2).
+
+    This API provides endpoints for browsing crypto tokens, managing shopping carts,
+    creating EIP-712 payment mandates, and placing orders on BNB Chain.
+
+    **100% AP2 Compliant** - Compatible with Termix Dashboard
+  version: 1.0.0
+  contact:
+    name: API Support
+    email: support@web3merchant.demo
+
+servers:
+  - url: http://localhost:3777/api/v1
+    description: Local development server
+
+tags:
+  - name: Products
+    description: Browse and search crypto token products
+  - name: Cart
+    description: Shopping cart management
+  - name: Orders
+    description: Order retrieval and tracking
+
+paths:
+  /products:
+    get:
+      tags: [Products]
+      summary: List all tokens
+      description: Get a list of crypto tokens with optional filtering, sorting, and pagination
+      operationId: tokens_listProducts
+      parameters:
+        - name: search
+          in: query
+          description: Search term for name or description
+          schema:
+            type: string
+          example: "BNB"
+        - name: brand
+          in: query
+          description: Filter by brand/category (Native, Stablecoin, DeFi)
+          schema:
+            oneOf:
+              - type: string
+              - type: array
+                items:
+                  type: string
+          example: "Native"
+        - name: category
+          in: query
+          description: Filter by category (can be multiple)
+          schema:
+            oneOf:
+              - type: string
+              - type: array
+                items:
+                  type: string
+        - name: priceMin
+          in: query
+          description: Minimum price filter (USD)
+          schema:
+            type: number
+          example: 1.0
+        - name: priceMax
+          in: query
+          description: Maximum price filter (USD)
+          schema:
+            type: number
+          example: 1000.0
+        - name: minRating
+          in: query
+          description: Minimum rating filter
+          schema:
+            type: number
+            minimum: 0
+            maximum: 5
+          example: 4.0
+        - name: tags
+          in: query
+          description: Filter by tags
+          schema:
+            oneOf:
+              - type: string
+              - type: array
+                items:
+                  type: string
+        - name: inStock
+          in: query
+          description: Only show in-stock tokens
+          schema:
+            type: boolean
+          example: true
+        - name: sort
+          in: query
+          description: Sort order
+          schema:
+            type: string
+            enum: [price_asc, price_desc, rating, newest]
+          example: "price_asc"
+        - name: page
+          in: query
+          description: Page number (default 1)
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+          example: 1
+        - name: limit
+          in: query
+          description: Items per page (default 20, max 100)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+          example: 20
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Token'
+                  meta:
+                    type: object
+                    properties:
+                      pagination:
+                        $ref: '#/components/schemas/Pagination'
+              example:
+                success: true
+                data:
+                  - id: "token-001"
+                    sku: "BNB-NATIVE"
+                    name: "Binance Coin"
+                    slug: "binance-coin"
+                    brand: "Native"
+                    price: 620.50
+                    currency: "USD"
+                    images: ["https://cryptologos.cc/logos/bnb-bnb-logo.png"]
+                    description: "Native token of BNB Chain"
+                    shortDescription: "BNB Chain native token"
+                    stock: 1000
+                    categories: ["Native", "Layer1", "Gas"]
+                    specs:
+                      network: "BNB Chain"
+                      contractAddress: "0x0000000000000000000000000000000000000000"
+                      decimals: "18"
+                      tokenType: "Native"
+                    rating: 4.8
+                    reviewCount: 1523
+                    tags: ["popular", "native"]
+                meta:
+                  pagination:
+                    page: 1
+                    limit: 20
+                    total: 5
+                    totalPages: 1
+
+  /products/{id}:
+    get:
+      tags: [Products]
+      summary: Get token by ID
+      description: Retrieve detailed information about a specific token
+      operationId: tokens_getProduct
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Token ID
+          schema:
+            type: string
+          example: "token-001"
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+              example:
+                success: true
+                data:
+                  id: "token-001"
+                  sku: "BNB-NATIVE"
+                  name: "Binance Coin"
+                  price: 620.50
+                  currency: "USD"
+        '404':
+          description: Token not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                error:
+                  code: "PRODUCT_NOT_FOUND"
+                  message: "Token not found"
+
+  /products/slug/{slug}:
+    get:
+      tags: [Products]
+      summary: Get token by slug
+      description: Retrieve token by URL-friendly slug
+      operationId: tokens_getProductBySlug
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: Token slug
+          schema:
+            type: string
+          example: "binance-coin"
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '404':
+          description: Token not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /cart:
+    post:
+      tags: [Cart]
+      summary: Create or update cart
+      description: |
+        Create a new shopping cart or update an existing one.
+        Supports decimal quantities (e.g., 1.5 BNB, 2.5 ETH).
+        Cart expires in 30 minutes.
+      operationId: tokens_createCart
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cartId:
+                  type: string
+                  description: Existing cart ID (optional, for updating)
+                items:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      sku:
+                        type: string
+                        description: Token SKU
+                      quantity:
+                        type: number
+                        description: Quantity (can be decimal)
+                        minimum: 0.000001
+                    required: [sku, quantity]
+              required: [items]
+            example:
+              items:
+                - sku: "BNB-NATIVE"
+                  quantity: 1.5
+                - sku: "USDT-BEP20"
+                  quantity: 100
+      responses:
+        '201':
+          description: Cart created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+              example:
+                success: true
+                data:
+                  cartId: "cart_abc123"
+                  items:
+                    - sku: "BNB-NATIVE"
+                      name: "Binance Coin"
+                      quantity: 1.5
+                      price: 620.50
+                      total: 930.75
+                  totals:
+                    subtotal: 1030.75
+                    itemCount: 2
+                  expiresAt: "2025-10-22T12:00:00Z"
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /cart/{cartId}:
+    get:
+      tags: [Cart]
+      summary: Get cart
+      description: Retrieve shopping cart contents
+      operationId: tokens_getCart
+      parameters:
+        - name: cartId
+          in: path
+          required: true
+          description: Cart ID
+          schema:
+            type: string
+          example: "cart_abc123"
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '404':
+          description: Cart not found or expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                error:
+                  code: "CART_NOT_FOUND"
+                  message: "Cart not found or expired"
+
+    delete:
+      tags: [Cart]
+      summary: Delete cart
+      description: Remove shopping cart
+      operationId: tokens_deleteCart
+      parameters:
+        - name: cartId
+          in: path
+          required: true
+          description: Cart ID
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Cart deleted successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /cart/{cartId}/items/{sku}:
+    put:
+      tags: [Cart]
+      summary: Update cart item
+      description: Update quantity of a token in cart (set to 0 to remove)
+      operationId: tokens_updateCartItem
+      parameters:
+        - name: cartId
+          in: path
+          required: true
+          description: Cart ID
+          schema:
+            type: string
+        - name: sku
+          in: path
+          required: true
+          description: Token SKU
+          schema:
+            type: string
+          example: "BNB-NATIVE"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                quantity:
+                  type: number
+                  description: New quantity (can be decimal, 0 to remove)
+                  minimum: 0
+              required: [quantity]
+            example:
+              quantity: 2.5
+      responses:
+        '200':
+          description: Cart updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /cart/{cartId}/create-mandate:
+    post:
+      tags: [Cart]
+      summary: Create AP2 payment mandate
+      description: |
+        Generate EIP-712 TypedData for MetaMask payment signing.
+        Returns properly formatted PurchaseMandate with exactly 7 fields.
+        Mandate expires in 15 minutes.
+
+        **AP2 Compliant** - Ready for Termix Dashboard integration.
+      operationId: tokens_createMandate
+      parameters:
+        - name: cartId
+          in: path
+          required: true
+          description: Cart ID
+          schema:
+            type: string
+          example: "cart_abc123"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                walletAddress:
+                  type: string
+                  description: User's wallet address
+                  pattern: '^0x[a-fA-F0-9]{40}$'
+                network:
+                  type: string
+                  description: Network identifier
+                  enum: ["BNB", "sepolia"]
+              required: [walletAddress, network]
+            example:
+              walletAddress: "0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb"
+              network: "BNB"
+      responses:
+        '200':
+          description: Payment mandate created successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/AP2Mandate'
+              example:
+                success: true
+                data:
+                  cartHash: "0x7b22636172744964223a22636172745f61626331..."
+                  amount: "940.56"
+                  merchantAddress: "0x0000000000000000000000000000000000000000"
+                  items:
+                    - sku: "BNB-NATIVE"
+                      qty: 1.5
+                  typedData:
+                    domain:
+                      name: "Web3 Token Merchant"
+                      version: "1"
+                      chainId: 56
+                      verifyingContract: "0x0000000000000000000000000000000000000000"
+                    types:
+                      PurchaseMandate:
+                        - name: "cartId"
+                          type: "string"
+                        - name: "merchantId"
+                          type: "string"
+                        - name: "amount"
+                          type: "uint256"
+                        - name: "currency"
+                          type: "string"
+                        - name: "items"
+                          type: "string"
+                        - name: "timestamp"
+                          type: "uint256"
+                        - name: "expiresAt"
+                          type: "uint256"
+                    primaryType: "PurchaseMandate"
+                    message:
+                      cartId: "cart_abc123"
+                      merchantId: "web3-merchant"
+                      amount: "940560000000000000000"
+                      currency: "USD"
+                      items: '[{"sku":"BNB-NATIVE","qty":1.5}]'
+                      timestamp: 1729609200
+                      expiresAt: 1729610100
+                  expiresAt: "2025-10-22T14:15:00Z"
+        '404':
+          description: Cart not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /cart/{cartId}/verify-payment:
+    post:
+      tags: [Cart]
+      summary: Verify payment and create order
+      description: |
+        Verify MetaMask signature (already verified by AP2/Termix) and create order.
+        Merchant trusts AP2 system - no signature verification performed here.
+        Order is immediately set to CONFIRMED status.
+      operationId: tokens_verifyPayment
+      parameters:
+        - name: cartId
+          in: path
+          required: true
+          description: Cart ID
+          schema:
+            type: string
+          example: "cart_abc123"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                signature:
+                  type: string
+                  description: MetaMask signature from AP2 client
+                mandateHash:
+                  type: string
+                  description: Mandate hash from create-mandate response
+              required: [signature, mandateHash]
+            example:
+              signature: "0x8f3e2b1a9c7d6e5f4a3b2c1d0e9f8a7b..."
+              mandateHash: "0x7b22636172744964223a22636172745f61626331..."
+      responses:
+        '200':
+          description: Payment verified and order created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      success:
+                        type: boolean
+                      orderId:
+                        type: string
+                      transactionHash:
+                        type: string
+                        nullable: true
+                      message:
+                        type: string
+              example:
+                success: true
+                data:
+                  success: true
+                  orderId: "order_1729609200_abc123"
+                  transactionHash: null
+                  message: "Payment verified and order created successfully"
+        '404':
+          description: Cart or mandate not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '400':
+          description: Missing parameters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /orders/{orderId}:
+    get:
+      tags: [Orders]
+      summary: Get order details
+      description: Retrieve order information including status and items
+      operationId: tokens_getOrder
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          description: Order ID
+          schema:
+            type: string
+          example: "order_1729609200_abc123"
+      responses:
+        '200':
+          description: Order details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Order'
+              example:
+                success: true
+                data:
+                  orderId: "order_1729609200_abc123"
+                  status: "CONFIRMED"
+                  items:
+                    - sku: "BNB-NATIVE"
+                      name: "Binance Coin"
+                      quantity: 1.5
+                      price: 620.50
+                      total: 930.75
+                  total: 940.56
+                  currency: "USD"
+                  walletAddress: "0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb"
+                  transactionHash: null
+                  createdAt: "2025-10-22T14:00:00Z"
+                  updatedAt: "2025-10-22T14:00:00Z"
+        '404':
+          description: Order not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  schemas:
+    Token:
+      type: object
+      description: Crypto token product (same structure as watch-merchant Product)
+      properties:
+        id:
+          type: string
+          example: "token-001"
+        sku:
+          type: string
+          example: "BNB-NATIVE"
+        name:
+          type: string
+          example: "Binance Coin"
+        slug:
+          type: string
+          example: "binance-coin"
+        brand:
+          type: string
+          description: Token category (Native, Stablecoin, DeFi)
+          example: "Native"
+        price:
+          type: number
+          description: Current USD price
+          example: 620.50
+        currency:
+          type: string
+          example: "USD"
+        images:
+          type: array
+          items:
+            type: string
+          example: ["https://cryptologos.cc/logos/bnb-bnb-logo.png"]
+        description:
+          type: string
+          example: "Native token of BNB Chain. Used for gas fees and governance."
+        shortDescription:
+          type: string
+          example: "BNB Chain native token"
+        stock:
+          type: integer
+          description: Available quantity (always high for crypto)
+          example: 1000
+        categories:
+          type: array
+          items:
+            type: string
+          example: ["Native", "Layer1", "Gas"]
+        specs:
+          type: object
+          description: Token specifications
+          properties:
+            network:
+              type: string
+              example: "BNB Chain"
+            contractAddress:
+              type: string
+              example: "0x0000000000000000000000000000000000000000"
+            decimals:
+              type: string
+              example: "18"
+            tokenType:
+              type: string
+              example: "Native"
+            marketCap:
+              type: string
+              example: "$95B"
+            circulatingSupply:
+              type: string
+              example: "153M BNB"
+        rating:
+          type: number
+          example: 4.8
+        reviewCount:
+          type: integer
+          example: 1523
+        tags:
+          type: array
+          items:
+            type: string
+          example: ["popular", "native", "gas-token"]
+        weight:
+          type: number
+          description: Not applicable for crypto (always 0)
+          example: 0
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    AP2Mandate:
+      type: object
+      description: AP2-compliant EIP-712 mandate for payment signing
+      properties:
+        cartHash:
+          type: string
+          description: Unique cart hash identifier
+          example: "0x7b22636172744964223a22636172745f61626331..."
+        amount:
+          type: string
+          description: Total amount in USD
+          example: "940.56"
+        merchantAddress:
+          type: string
+          description: Merchant's contract address
+          example: "0x0000000000000000000000000000000000000000"
+        items:
+          type: array
+          description: Cart items with 'qty' field (not 'quantity')
+          items:
+            type: object
+            properties:
+              sku:
+                type: string
+              qty:
+                type: number
+        typedData:
+          type: object
+          description: EIP-712 TypedData structure
+          properties:
+            domain:
+              type: object
+              properties:
+                name:
+                  type: string
+                  example: "Web3 Token Merchant"
+                version:
+                  type: string
+                  example: "1"
+                chainId:
+                  type: integer
+                  example: 56
+                verifyingContract:
+                  type: string
+            types:
+              type: object
+              properties:
+                PurchaseMandate:
+                  type: array
+                  description: Exactly 7 fields (AP2 compliant)
+                  items:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                      type:
+                        type: string
+            primaryType:
+              type: string
+              example: "PurchaseMandate"
+            message:
+              type: object
+              properties:
+                cartId:
+                  type: string
+                merchantId:
+                  type: string
+                  example: "web3-merchant"
+                amount:
+                  type: string
+                  description: Amount in wei (uint256 as string)
+                  example: "940560000000000000000"
+                currency:
+                  type: string
+                  example: "USD"
+                items:
+                  type: string
+                  description: JSON string with 'qty' field
+                  example: '[{"sku":"BNB-NATIVE","qty":1.5}]'
+                timestamp:
+                  type: integer
+                  description: Unix timestamp in seconds
+                expiresAt:
+                  type: integer
+                  description: Expiry timestamp (timestamp + 900 seconds)
+        expiresAt:
+          type: string
+          format: date-time
+          description: ISO 8601 expiry time
+
+    Order:
+      type: object
+      properties:
+        orderId:
+          type: string
+          example: "order_1729609200_abc123"
+        status:
+          type: string
+          enum: [PENDING, CONFIRMED, FAILED]
+          example: "CONFIRMED"
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              sku:
+                type: string
+              name:
+                type: string
+              quantity:
+                type: number
+              price:
+                type: number
+              total:
+                type: number
+        total:
+          type: number
+          description: Total amount in USD
+          example: 940.56
+        currency:
+          type: string
+          example: "USD"
+        walletAddress:
+          type: string
+          example: "0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb"
+        transactionHash:
+          type: string
+          nullable: true
+          description: Blockchain transaction hash (if available)
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    Pagination:
+      type: object
+      properties:
+        page:
+          type: integer
+          example: 1
+        limit:
+          type: integer
+          example: 20
+        total:
+          type: integer
+          example: 5
+        totalPages:
+          type: integer
+          example: 1
+
+    SuccessResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          description: Response data (varies by endpoint)
+        meta:
+          type: object
+          description: Optional metadata
+
+    ErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              example: "CART_NOT_FOUND"
+            message:
+              type: string
+              example: "Cart not found or expired"
+            details:
+              type: object
+              description: Optional error details

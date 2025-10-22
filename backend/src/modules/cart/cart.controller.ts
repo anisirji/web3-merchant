@@ -1,135 +1,179 @@
-import { Controller, Get, Post, Body, Query, HttpCode, HttpStatus, UseGuards } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse, ApiQuery, ApiBody, ApiSecurity } from '@nestjs/swagger';
-import { AuthGuard } from '@nestjs/passport';
+import {
+  Controller,
+  Get,
+  Post,
+  Put,
+  Delete,
+  Body,
+  Param,
+  HttpStatus,
+  HttpCode,
+} from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CartService } from './cart.service';
-import { IsString, IsIn, IsNumberString, IsUUID } from 'class-validator';
-
-class AddToCartDto {
-  @IsUUID()
-  sessionId: string;
-
-  @IsString()
-  symbol: string;
-
-  @IsIn(['BUY', 'SELL'])
-  side: 'BUY' | 'SELL';
-
-  @IsNumberString()
-  amount: string;
-}
 
 @ApiTags('cart')
-@ApiSecurity('api-key')
-@UseGuards(AuthGuard('api-key'))
-@Controller('api/cart')
+@Controller('api/v1/cart')
 export class CartController {
   constructor(private readonly cartService: CartService) {}
 
-  @Get()
-  @ApiOperation({
-    summary: 'Get current cart',
-    description: 'Returns the current draft cart for a session'
-  })
-  @ApiQuery({ name: 'sessionId', required: true, type: String })
-  @ApiResponse({
-    status: 200,
-    description: 'Current cart or null if none exists',
-    schema: {
-      type: 'object',
-      nullable: true,
-      properties: {
-        id: { type: 'string' },
-        sessionId: { type: 'string' },
-        quoteId: { type: 'string' },
-        symbol: { type: 'string' },
-        side: { type: 'string', enum: ['BUY', 'SELL'] },
-        amount: { type: 'string' },
-        price: { type: 'string' },
-        fees: { type: 'number' },
-        expiry: { type: 'string' },
-        status: { type: 'string' }
-      }
+  @Post()
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Create or update cart' })
+  @ApiResponse({ status: 201, description: 'Cart created/updated successfully' })
+  async createOrUpdateCart(@Body() body: any) {
+    const { cartId, items } = body;
+
+    try {
+      const cart = await this.cartService.createOrUpdateCart(cartId, items);
+      return {
+        success: true,
+        data: cart,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: {
+          code: 'CART_ERROR',
+          message: error.message,
+        },
+      };
     }
-  })
-  async getCart(@Query('sessionId') sessionId: string) {
-    const cart = await this.cartService.getCurrentCart(sessionId);
+  }
+
+  @Get(':cartId')
+  @ApiOperation({ summary: 'Get cart by ID' })
+  @ApiResponse({ status: 200, description: 'Cart details' })
+  @ApiResponse({ status: 404, description: 'Cart not found' })
+  async getCart(@Param('cartId') cartId: string) {
+    const cart = await this.cartService.getCart(cartId);
 
     if (!cart) {
-      return null;
+      return {
+        success: false,
+        error: {
+          code: 'CART_NOT_FOUND',
+          message: 'Cart not found or expired',
+        },
+      };
     }
 
     return {
-      id: cart.id,
-      sessionId: cart.sessionId,
-      quoteId: cart.quoteId,
-      symbol: cart.symbol,
-      side: cart.side,
-      amount: cart.amount,
-      price: (cart as any).quote?.price,
-      feeBps: (cart as any).quote?.feeBps,
-      expiry: (cart as any).quote?.expiresAt,
-      status: cart.status,
+      success: true,
+      data: cart,
     };
   }
 
-  @Post('add')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Add to cart',
-    description: 'Creates a quote and adds it to the cart'
-  })
-  @ApiBody({ type: AddToCartDto })
-  @ApiResponse({
-    status: 200,
-    description: 'Quote and cart created successfully',
-    schema: {
-      type: 'object',
-      properties: {
-        quoteId: { type: 'string' },
-        cartId: { type: 'string' },
-        symbol: { type: 'string' },
-        side: { type: 'string' },
-        amount: { type: 'string' },
-        price: { type: 'string' },
-        totalAmount: { type: 'string' },
-        feeBps: { type: 'number' },
-        slippage: { type: 'number' },
-        expiry: { type: 'string' }
-      }
+  @Put(':cartId/items/:sku')
+  @ApiOperation({ summary: 'Update cart item quantity' })
+  @ApiResponse({ status: 200, description: 'Cart updated successfully' })
+  async updateCartItem(
+    @Param('cartId') cartId: string,
+    @Param('sku') sku: string,
+    @Body() body: { quantity: number },
+  ) {
+    try {
+      const cart = await this.cartService.updateCartItem(
+        cartId,
+        sku,
+        body.quantity,
+      );
+      return {
+        success: true,
+        data: cart,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: {
+          code: 'UPDATE_ERROR',
+          message: error.message,
+        },
+      };
     }
-  })
-  @ApiResponse({ status: 400, description: 'Invalid request' })
-  async addToCart(@Body() dto: AddToCartDto) {
-    const { quote, cart } = await this.cartService.addToCart(
-      dto.sessionId,
-      dto.symbol,
-      dto.side,
-      dto.amount,
-    );
+  }
 
-    // Calculate total amount including fees
-    const amountNum = parseFloat(dto.amount);
-    const priceNum = typeof quote.price === 'string' ? parseFloat(quote.price) : quote.price;
-    const feeMultiplier = 1 + quote.feeBps / 10000;
-
-    let totalAmount: string;
-    if (dto.side === 'BUY') {
-      totalAmount = (amountNum * priceNum * feeMultiplier).toFixed(2);
-    } else {
-      totalAmount = (amountNum * priceNum / feeMultiplier).toFixed(2);
+  @Delete(':cartId')
+  @ApiOperation({ summary: 'Delete cart' })
+  @ApiResponse({ status: 200, description: 'Cart deleted successfully' })
+  async deleteCart(@Param('cartId') cartId: string) {
+    try {
+      await this.cartService.deleteCart(cartId);
+      return {
+        success: true,
+        data: {
+          message: 'Cart deleted successfully',
+        },
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: {
+          code: 'DELETE_ERROR',
+          message: error.message,
+        },
+      };
     }
+  }
 
-    return {
-      quoteId: quote.id,
-      cartId: cart.id,
-      symbol: dto.symbol,
-      side: dto.side,
-      amount: dto.amount,
-      price: quote.price,
-      totalAmount,
-      feeBps: quote.feeBps,
-      slippage: quote.slippage,
-      expiry: quote.expiresAt,
-    };
+  @Post(':cartId/create-mandate')
+  @ApiOperation({ summary: 'Create purchase mandate (EIP-712)' })
+  @ApiResponse({ status: 200, description: 'Mandate created successfully' })
+  async createMandate(
+    @Param('cartId') cartId: string,
+    @Body() body: { walletAddress: string; network: string },
+  ) {
+    try {
+      const mandate = await this.cartService.createMandate(
+        cartId,
+        body.walletAddress,
+        body.network,
+      );
+      return {
+        success: true,
+        data: mandate,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: {
+          code: 'MANDATE_ERROR',
+          message: error.message,
+        },
+      };
+    }
+  }
+
+  @Post(':cartId/verify-payment')
+  @ApiOperation({ summary: 'Verify payment signature and create order' })
+  @ApiResponse({ status: 200, description: 'Payment verified successfully' })
+  async verifyPayment(
+    @Param('cartId') cartId: string,
+    @Body() body: { signature: string; mandateHash: string },
+  ) {
+    try {
+      const order = await this.cartService.verifyPayment(
+        cartId,
+        body.signature,
+        body.mandateHash,
+      );
+      return {
+        success: true,
+        data: {
+          success: true,
+          orderId: order.id,
+          transactionHash: order.transactionHash,
+          message: 'Payment verified and order created successfully',
+        },
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: {
+          code: 'VERIFICATION_ERROR',
+          message: error.message,
+        },
+      };
+    }
   }
 }
