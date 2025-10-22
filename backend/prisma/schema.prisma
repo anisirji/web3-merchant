@@ -1,0 +1,90 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Token = Product (matches watch-merchant Product model exactly)
+model Token {
+  id               String   @id @default(uuid())
+  sku              String   @unique              // "BNB-NATIVE"
+  name             String                        // "Binance Coin"
+  slug             String   @unique              // "binance-coin"
+  brand            String                        // "Native" (category)
+  price            Float                         // 620.50
+  currency         String   @default("USD")
+  images           Json                          // ["https://..."]
+  description      String   @db.Text
+  shortDescription String
+  stock            Int      @default(1000)       // Always high
+  categories       Json                          // ["Native", "Layer1"]
+  specs            Json                          // {network, contractAddress, etc}
+  rating           Float    @default(0)
+  reviewCount      Int      @default(0)
+  tags             Json                          // ["popular", "native"]
+  weight           Int      @default(0)          // Not used
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([sku])
+  @@index([slug])
+  @@index([brand])
+}
+
+// Cart (Exact same as Watch Merchant)
+model Cart {
+  id        String   @id                         // "cart_abc123"
+  items     Json                                // [{sku, name, quantity, price, image, total}]
+  totals    Json                                // {subtotal, itemCount}
+  status    String   @default("ACTIVE")         // ACTIVE | EXPIRED
+  createdAt DateTime @default(now())
+  expiresAt DateTime                            // created + 30 min
+
+  @@index([expiresAt])
+  @@index([status])
+}
+
+// Mandate (Store for verification)
+model Mandate {
+  id            String   @id @default(uuid())
+  cartId        String
+  cartHash      String   @unique
+  walletAddress String
+  network       String                          // "BNB" or "sepolia"
+  amount        String                          // "847.48"
+  items         Json                            // [{sku, qty}]
+  typedData     Json                            // Full EIP-712 structure
+  signature     String?                         // User's signature
+  status        String   @default("PENDING")    // PENDING | VERIFIED | EXPIRED
+  createdAt     DateTime @default(now())
+  expiresAt     DateTime                        // created + 15 min
+
+  @@index([cartHash])
+  @@index([walletAddress])
+  @@index([status])
+}
+
+// Order (After payment verification)
+model Order {
+  id              String   @id                  // "order_1729609200_abc123"
+  cartId          String?
+  mandateId       String
+  walletAddress   String
+  items           Json                          // [{sku, name, quantity, price, total}]
+  total           Float
+  currency        String   @default("USD")
+  status          String   @default("PENDING")  // PENDING | CONFIRMED | FAILED
+  transactionHash String?                       // Payment tx hash
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([walletAddress])
+  @@index([status])
+  @@index([mandateId])
+}

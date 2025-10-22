@@ -1,0 +1,63 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: crypto-merchant-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: crypto_merchant_mvp
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - merchant-network
+
+  backend:
+    build: ./backend
+    container_name: crypto-merchant-backend
+    depends_on:
+      - postgres
+    environment:
+      DATABASE_URL: postgresql://postgres:password@postgres:5432/crypto_merchant_mvp
+      PORT: 3000
+      JWT_SECRET: ${JWT_SECRET:-your-secret-key-change-this}
+      MERCHANT_ID: ${MERCHANT_ID:-}
+      POLYGON_RPC_URL: ${POLYGON_RPC_URL:-https://polygon-rpc.com}
+      PRIVATE_KEY: ${PRIVATE_KEY:-}
+      KYC_ENABLED: ${KYC_ENABLED:-false}
+      QUOTE_EXPIRY_SECONDS: ${QUOTE_EXPIRY_SECONDS:-60}
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+    networks:
+      - merchant-network
+    command: sh -c "npx prisma migrate deploy && npx prisma generate && npm run start:dev"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.simple
+    container_name: crypto-merchant-frontend
+    depends_on:
+      - backend
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:3000/api
+      NEXT_PUBLIC_WALLET_CONNECT_PROJECT_ID: ${WALLET_CONNECT_PROJECT_ID:-}
+    ports:
+      - "3001:3001"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+    networks:
+      - merchant-network
+
+volumes:
+  postgres_data:
+
+networks:
+  merchant-network:
+    driver: bridge
